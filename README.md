@@ -37,7 +37,7 @@
 | 数据 | 自采 NCR18650B / Panasonic PF / CALCE | Tesla 2170（与 A/B 同数据） |
 | SOC 前提 | 已知 100 % 起始、整段放电 | **未知初始 SOC、任意位置接入** |
 | 输入 | V/I/T（k=3） | 默认 **V/I/T + 局部 Ah**（vit_ah，与 A/B 对齐）；`feature_set=vit` 可切论文口径 |
-| 窗口 | 45（1 Hz） | 默认 45 s（首出 44 s）；120 s 可对齐 B 首出 |
+| 窗口 | 45（1 Hz） | 45 s（首出 44 s，论文口径）；P1 变体 120 s（首出 119 s，对标 B，见 `configs/tesla_unknown_soc_tgan_w120.json`） |
 | 标签口径 | SOC 百分数 | 小数 0–1（与 A/B 一致），误差按 pp 报告 |
 | 早停 | 固定 200 轮 | patience=20（可置 0 关闭） |
 
@@ -46,7 +46,8 @@
 ```text
 TCN_GRU_Attention_SOC_Tesla/
 ├── config.py                      配置（窗口、接入点比例、TCN/GRU/注意力、训练）
-├── configs/tesla_unknown_soc_tgan.json  本轮正式实验配置（方案 C）
+├── configs/tesla_unknown_soc_tgan.json        45s 窗口版配置（论文口径，首出 44s）
+├── configs/tesla_unknown_soc_tgan_w120.json   P1 改进版（120s 首出 119s、linear、lr 3e-4/dropout 0.1/wd 1e-4）
 ├── prepare_unknown_soc.py        access_episode + 局部 Ah（与 A/B 同一口径）
 ├── main.py                       训练入口（单阶段）
 ├── test.py                       独立测试入口（含覆盖率统计）
@@ -90,7 +91,10 @@ python test.py --run run/train/exp
 ## 8. 正式训练、测试、绘图
 
 ```bash
+# 45s 窗口版（论文口径，首出 44s）
 python main.py --config configs/tesla_unknown_soc_tgan.json --device cuda:0
+# P1 改进版（120s 窗口首出 119s 对标 B；linear 输出；lr 3e-4/dropout 0.1/wd 1e-4）
+python main.py --config configs/tesla_unknown_soc_tgan_w120.json --device cuda:0
 python test.py --run <RUN_DIR> --device cuda:0
 python plot_results.py --test-dir <RUN_DIR>/test
 python tools/summarize_predictions.py --test-dir <RUN_DIR>/test
@@ -110,7 +114,7 @@ python tools/summarize_predictions.py --test-dir <RUN_DIR>/test
 
 1. **单种子**：seed 42 单次结果；若微小分差影响选型结论，再补多种子。
 2. **局部 Ah 与标签同源**：参考 SOC 与库仑计量相关，局部 Ah 是其从接入点起的积分；收益部分来自对标签口径的复现，不等于超过标定良好的 BMS。
-3. **窗口未冻结**：45 s 是论文值；120 s 变体可对齐 B 首出（见 command.txt）。
+3. **窗口未冻结**：45 s 是论文值；P1 变体 120 s（首出 119 s，对标 B）见 `configs/tesla_unknown_soc_tgan_w120.json`。
 4. **论文缺项已按假设处理**：lr、归一化、注意力 query、BN/捷径参数口径等，见 docs/复现假设.md。
 5. **跨电芯划分**不等于独立车辆/批次验证；公开循环（UDDS/HWFET/LA92/US06）不在本包。
 

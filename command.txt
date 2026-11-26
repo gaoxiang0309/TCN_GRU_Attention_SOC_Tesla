@@ -19,7 +19,10 @@ python main.py --smoke --config configs/tesla_unknown_soc_tgan.json
 python test.py --run run/train/exp
 
 # 4) 正式训练（GPU；输出目录看 RUN_DIR 打印，例如 run/train/exp1）
+#    45s 窗口版（首出 44s，论文口径）：
 python main.py --config configs/tesla_unknown_soc_tgan.json --device cuda:0 2>&1 | tee run_train.log
+#    P1 改进版（窗口 120s、首出 119s 对标 B；linear 输出；lr 3e-4、dropout 0.1、wd 1e-4）：
+python main.py --config configs/tesla_unknown_soc_tgan_w120.json --device cuda:0 2>&1 | tee run_train_w120.log
 
 # 5) 独立测试（把 <RUN_DIR> 换成上一步打印的目录）
 python test.py --run <RUN_DIR> --device cuda:0 2>&1 | tee run_test.log
@@ -30,7 +33,7 @@ python tools/summarize_predictions.py --test-dir <TEST_DIR>
 
 # 没有 GPU 时把 --device cuda:0 改为 --device cpu；设备也可以不写，默认 auto。
 
-# 窗口变体（对齐 B 的首出时间 119 s，用于共同点对照）：
-#   把 configs/tesla_unknown_soc_tgan.json 中 window_seconds 改为 120.0 再训练一轮。
+# P1 变体说明：w120 配置只改 config（window/output_activation/lr/dropout/wd），
+#   不需要重跑 prepare（processed 数据与窗口无关）。
 # 论文口径消融（只用 V/I/T，不用局部 Ah）：
 #   把 feature_set 改为 "vit"，重跑 prepare（输出到新的 processed_dir）。

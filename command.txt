@@ -23,6 +23,11 @@ python test.py --run run/train/exp
 python main.py --config configs/tesla_unknown_soc_tgan.json --device cuda:0 2>&1 | tee run_train.log
 #    P1 改进版（窗口 120s、首出 119s 对标 B；linear 输出；lr 3e-4、dropout 0.1、wd 1e-4）：
 python main.py --config configs/tesla_unknown_soc_tgan_w120.json --device cuda:0 2>&1 | tee run_train_w120.log
+#    P1 拆解（单因素，分支 exp/p1-single-factor）：
+#    ① 仅窗口 45→120（leakyrelu、原正则）→ 窗口单独贡献
+python main.py --config configs/tesla_unknown_soc_tgan_w120_only.json --device cuda:0 2>&1 | tee run_train_w120only.log
+#    ② 仅激活/正则（linear、lr 3e-4、dropout 0.1、wd 1e-4，窗口保持 45）→ 激活+正则贡献
+python main.py --config configs/tesla_unknown_soc_tgan_w45_regonly.json --device cuda:0 2>&1 | tee run_train_w45reg.log
 
 # 5) 独立测试（把 <RUN_DIR> 换成上一步打印的目录）
 python test.py --run <RUN_DIR> --device cuda:0 2>&1 | tee run_test.log
@@ -37,3 +42,11 @@ python tools/summarize_predictions.py --test-dir <TEST_DIR>
 #   不需要重跑 prepare（processed 数据与窗口无关）。
 # 论文口径消融（只用 V/I/T，不用局部 Ah）：
 #   把 feature_set 改为 "vit"，重跑 prepare（输出到新的 processed_dir）。
+
+# 7) 收益归因对比（不依赖 torch，本机/服务器均可跑）：
+python tools/compare_experiments.py \
+    --run 基线45s=run/train/基线实验 --run P1_w120=run/train/P1_w120实验 \
+    --run w120_only=run/train/w120_only实验 --run w45_reg=run/train/w45_reg实验 \
+    --baseline 基线45s \
+    --external B=<E10预测csv>:transformer_soc --external A=<E10预测csv>:collaborative_soc \
+    --out-dir run/train/P1拆解对比

@@ -48,12 +48,14 @@ TCN_GRU_Attention_SOC_Tesla/
 ├── config.py                      配置（窗口、接入点比例、TCN/GRU/注意力、训练）
 ├── configs/tesla_unknown_soc_tgan.json        45s 窗口版配置（论文口径，首出 44s）
 ├── configs/tesla_unknown_soc_tgan_w120.json   P1 改进版（120s 首出 119s、linear、lr 3e-4/dropout 0.1/wd 1e-4）
+├── configs/tesla_unknown_soc_tgan_w120_only.json   P1 拆解①：仅窗口 45→120
+├── configs/tesla_unknown_soc_tgan_w45_regonly.json P1 拆解②：仅激活/正则（窗口 45）
 ├── prepare_unknown_soc.py        access_episode + 局部 Ah（与 A/B 同一口径）
 ├── main.py                       训练入口（单阶段）
 ├── test.py                       独立测试入口（含覆盖率统计）
 ├── plot_results.py               测试曲线与训练 loss 绘图
 ├── model/                        tgan_model.py（TCN/GRU/注意力）、train_utils.py
-├── tools/                        数据加载、实验目录、评估、按状态汇总
+├── tools/                        数据加载、实验目录、评估、按状态汇总、收益归因对比
 ├── data/unknown_soc_vit_ah/      接入点 episode NPZ 与 manifest（已内置，540 episodes）
 ├── docs/                         复现假设、窗口与数据说明、运行检查记录、代码复用
 ├── tests/test_pipeline.py        因果性、窗口对齐、形状与 checkpoint 检查

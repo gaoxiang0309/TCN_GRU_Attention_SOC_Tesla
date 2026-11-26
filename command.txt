@@ -1,0 +1,36 @@
+# 服务器命令（Linux / conda）
+
+# 0) 进入项目并激活环境
+cd ~/projects/TCN_GRU_Attention_SOC_Tesla
+conda activate Transformer_LSTM_SOC
+
+# 1) 可选：检查依赖（scipy 只在数据准备时需要）
+python -c "import torch, numpy; print(torch.__version__, torch.cuda.is_available())"
+
+# 2) 数据已内置：data/unknown_soc_vit_ah（540 冷启动 episode，manifest 已生成，
+#    raw_mat 模式，可直接训练）。只有需要重新切分/改窗口/改接入比例时才需重跑：
+# python prepare_unknown_soc.py --config configs/tesla_unknown_soc_tgan.json
+#    若原始数据不在 ../../公开数据集/Tesla_Model3_2170/解压数据与工具，
+#    在 config.py 改 source_dir 或追加 --source "<Tesla_解压数据与工具路径>"
+
+# 3) 流程自检
+python -m unittest discover -s tests -v
+python main.py --smoke --config configs/tesla_unknown_soc_tgan.json
+python test.py --run run/train/exp
+
+# 4) 正式训练（GPU；输出目录看 RUN_DIR 打印，例如 run/train/exp1）
+python main.py --config configs/tesla_unknown_soc_tgan.json --device cuda:0 2>&1 | tee run_train.log
+
+# 5) 独立测试（把 <RUN_DIR> 换成上一步打印的目录）
+python test.py --run <RUN_DIR> --device cuda:0 2>&1 | tee run_test.log
+
+# 6) 绘图与分组汇总（<TEST_DIR> = <RUN_DIR>/test）
+python plot_results.py --test-dir <TEST_DIR>
+python tools/summarize_predictions.py --test-dir <TEST_DIR>
+
+# 没有 GPU 时把 --device cuda:0 改为 --device cpu；设备也可以不写，默认 auto。
+
+# 窗口变体（对齐 B 的首出时间 119 s，用于共同点对照）：
+#   把 configs/tesla_unknown_soc_tgan.json 中 window_seconds 改为 120.0 再训练一轮。
+# 论文口径消融（只用 V/I/T，不用局部 Ah）：
+#   把 feature_set 改为 "vit"，重跑 prepare（输出到新的 processed_dir）。

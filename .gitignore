@@ -1,0 +1,12 @@
+# IDE
+.idea/
+
+# Python
+__pycache__/
+*.py[cod]
+
+# 训练产物（服务器生成，不入库）
+run/
+*.log
+
+# 数据中间产物：data/unknown_soc_vit_ah 为已内置数据，勿整体忽略

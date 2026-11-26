@@ -87,8 +87,11 @@ class GlobalAttention(nn.Module):
     def forward(self, hidden):
         # hidden: [B,L,H]
         query = hidden[:, -1]  # [B,H]
-        key = torch.matmul(query, self.wa.weight)  # [B,H] = Wa^T·h_T
-        scores = torch.matmul(hidden, key.unsqueeze(-1)).squeeze(-1)  # [B,L] = h_s^T·(Wa^T·h_T)
+        key = torch.matmul(query, self.wa.weight)  # [B,H] = Wa^T·h_T（2D matmul，走 cuBLAS）
+        # 分数用逐元素乘积+求和实现，与 3D bmm（hidden @ key.unsqueeze(-1)）数学等价；
+        # 这样反向传播不会触发 triton 的 bmm_outer_product JIT 内核
+        # （其 gcc 编译依赖系统 Python.h，缺 python3.10-dev 时训练会报错）。
+        scores = (hidden * key.unsqueeze(1)).sum(dim=-1)  # [B,L] = h_s·key
         alpha = torch.softmax(scores, dim=-1)  # [B,L]
         context = torch.sum(hidden * alpha.unsqueeze(-1), dim=1)  # [B,H]
         return self.tanh(self.wb(torch.cat([context, query], dim=-1)))  # [B,H]

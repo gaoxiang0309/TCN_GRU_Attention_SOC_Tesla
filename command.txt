@@ -50,3 +50,7 @@ python tools/compare_experiments.py \
     --baseline 基线45s \
     --external B=<E10预测csv>:transformer_soc --external A=<E10预测csv>:collaborative_soc \
     --out-dir run/train/P1拆解对比
+
+# 当前改进基线 = w45_reg（configs/tesla_unknown_soc_tgan_w45_regonly.json）
+# 选项并行分支：exp/w45-opt1-budget / exp/w45-opt2-rf31 / exp/w45-opt3-gru128 / exp/w45-opt4-qavg
+# 各分支对应配置：configs/tesla_unknown_soc_tgan_w45_opt{1,2,3,4}_*.json

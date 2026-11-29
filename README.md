@@ -4,8 +4,8 @@
 
 ```text
 接入点归零的局部Ah：Ah[t] = ∫(接入点→t) I dτ / 4.5 Ah（梯形积分，接入前历史禁止）
-窗口[V,I,T,Ah] → TCN(3 空洞因果残差块, k=3, d=[1,2,4], 10 通道) → GRU(64, 单向)
-              → 全局注意力 → tanh → FC + LeakyReLU → 当前 SOC
+窗口[V,I,T,Ah] → TCN(空洞因果残差块, k=3, d=[1,2,4], 10 通道) → GRU(单向)
+              → 全局注意力 → tanh → FC + LeakyReLU/linear → 当前 SOC
 ```
 
 ## 1. 任务边界（与 A/B 完全一致）
@@ -21,14 +21,14 @@
 | 归一化 | V/I/T 只在 m80 训练集拟合 `robust_minmax`（p0.01–p99.99）；Ah 固定范围 [-1.2, 0.2] |
 | 评价网格 | `eval_stride=20`；误差单位百分点（pp）；`first_valid_local_target = window−1 = 44` s |
 
-## 2. 模型（论文 §3，结构忠实）
+## 2. 模型（论文 §3 结构；当前基线的取值见 §3 注）
 
-- **TCN**：3 个空洞因果残差块，`dilations=[1,2,4]`、`kernel=3`、`filters=10`；每块 `DilatedCausalConv → BN → ReLU → Dropout` ×2 + 1×1 捷径（通道变化时）+ 块尾 ReLU；因果左填充 `(k−1)·d`，不读未来。
+- **TCN**：空洞因果残差块（基线 `dilations=[1,2,4]`、`kernel=3`、`filters=10`）；每块 `DilatedCausalConv → BN → ReLU → Dropout` ×2 + 1×1 捷径（通道变化时）+ 块尾 ReLU；因果左填充 `(k−1)·d`，不读未来。
 - **GRU**：单向、单层、`hidden=64`，输入为 TCN 输出（10 通道）。
-- **全局注意力**：query = 末位隐状态 `h_T`，`S(h_T,h_s)=h_Tᵀ·Wa·h_s`，softmax 加权求和得上下文 `C`，`S̃=tanh(Wb·[C;h_T])`；`Wa/Wb` 无偏置（对齐论文参数表 4096/8192）。
-- **输出**：`y = leakyrelu(Wc·S̃ + b)`（论文式 (8)；`linear` 可选）。
+- **全局注意力**：query = 末位隐状态 `h_T`（`attention_query=avg` 时取末 8 帧平均，选项4），`S(q,h_s)=qᵀ·Wa·h_s`，softmax 加权求和得上下文 `C`，`S̃=tanh(Wb·[C;q])`；`Wa/Wb` 无偏置（对齐论文参数表 4096/8192）。
+- **输出**：`y = leakyrelu(Wc·S̃ + b)`（论文式 (8)；**当前基线用 linear**）。
 - **参数量**：vit 输入下约 28,755（论文记 28,675，差 80 = 4 个 BN 仿射，见 docs/复现假设.md）。
-- **训练**：Adam、MSE（论文表述为 RMSE 反传，同一最优解）、batch 128、epoch 上限 200、dropout 0.05、`patience=20`（本项目适配，0 关闭）、lr 1e-3（论文未给，可配置）。
+- **训练**：Adam、MSE（论文表述为 RMSE 反传，同一最优解）、batch 128、epoch 上限 200、`patience=20`（0 关闭）。**当前基线**：lr 3e-4、dropout 0.1、weight_decay 1e-4（论文口径版为 lr 1e-3、dropout 0.05）。
 
 ## 3. 与论文的不同（适配，非结构改动）
 
@@ -37,9 +37,13 @@
 | 数据 | 自采 NCR18650B / Panasonic PF / CALCE | Tesla 2170（与 A/B 同数据） |
 | SOC 前提 | 已知 100 % 起始、整段放电 | **未知初始 SOC、任意位置接入** |
 | 输入 | V/I/T（k=3） | 默认 **V/I/T + 局部 Ah**（vit_ah，与 A/B 对齐）；`feature_set=vit` 可切论文口径 |
-| 窗口 | 45（1 Hz） | 45 s（首出 44 s，论文口径）；P1 变体 120 s（首出 119 s，对标 B，见 `configs/tesla_unknown_soc_tgan_w120.json`） |
+| 窗口 | 45（1 Hz） | 45 s（首出 44 s）；P1 变体 120 s（首出 119 s，对标 B）；**当前改进基线 w45_reg（45s/linear/新正则）** |
+| 输出激活 | leakyrelu | 论文口径 leakyrelu；**当前基线 linear**（单因素归因选定） |
+| 学习率/正则 | 未给 lr；dropout 0.05 | 论文口径 lr 1e-3/dropout 0.05；**当前基线 lr 3e-4/dropout 0.1/wd 1e-4** |
 | 标签口径 | SOC 百分数 | 小数 0–1（与 A/B 一致），误差按 pp 报告 |
-| 早停 | 固定 200 轮 | patience=20（可置 0 关闭） |
+| 早停 | 固定 200 轮 | patience=20（可置 0 关闭；选项1 试 30/epochs 300） |
+
+> **当前改进基线（2026-11-26）**：`configs/tesla_unknown_soc_tgan_w45_regonly.json`（45s 窗口、linear、lr 3e-4、dropout 0.1、wd 1e-4）——同时间域 MAE 1.041、首出 44s，**精度与首出均优于 B**（1.066 / 119s）。归因结论：激活/正则贡献 +0.190 为收益主体、窗口边际仅 +0.080 且单独加长有害，故后续改进在 45s 窗口内进行；选项 1–4 并行分支（`exp/w45-opt*`）均基于此配置。实验记录与归因报告见 docs/运行检查记录.md 与 `run/train/P1拆解对比/`。
 
 ## 4. 文件结构
 
@@ -47,9 +51,13 @@
 TCN_GRU_Attention_SOC_Tesla/
 ├── config.py                      配置（窗口、接入点比例、TCN/GRU/注意力、训练）
 ├── configs/tesla_unknown_soc_tgan.json        45s 窗口版配置（论文口径，首出 44s）
-├── configs/tesla_unknown_soc_tgan_w120.json   P1 改进版（120s 首出 119s、linear、lr 3e-4/dropout 0.1/wd 1e-4）
+├── configs/tesla_unknown_soc_tgan_w120.json   P1 改进版（120s 首出 119s、linear、新正则）
 ├── configs/tesla_unknown_soc_tgan_w120_only.json   P1 拆解①：仅窗口 45→120
-├── configs/tesla_unknown_soc_tgan_w45_regonly.json P1 拆解②：仅激活/正则（窗口 45）
+├── configs/tesla_unknown_soc_tgan_w45_regonly.json ★当前改进基线（45s/linear/新正则，1.041/44s）
+├── configs/tesla_unknown_soc_tgan_w45_opt1_budget.json  选项1：patience 30、epochs 300
+├── configs/tesla_unknown_soc_tgan_w45_opt2_rf31.json     选项2：dilations [1,2,4,8]（感受野 15→31）
+├── configs/tesla_unknown_soc_tgan_w45_opt3_gru128.json   选项3：GRU 128 + dropout 0.15
+├── configs/tesla_unknown_soc_tgan_w45_opt4_qavg.json     选项4：attention query 末 8 帧平均
 ├── prepare_unknown_soc.py        access_episode + 局部 Ah（与 A/B 同一口径）
 ├── main.py                       训练入口（单阶段）
 ├── test.py                       独立测试入口（含覆盖率统计）
@@ -93,10 +101,13 @@ python test.py --run run/train/exp
 ## 8. 正式训练、测试、绘图
 
 ```bash
-# 45s 窗口版（论文口径，首出 44s）
+# 当前改进基线 w45_reg（45s/linear/lr 3e-4/dropout 0.1/wd 1e-4；同时间域 1.041、首出 44s）
+python main.py --config configs/tesla_unknown_soc_tgan_w45_regonly.json --device cuda:0
+# 45s 论文口径版（首出 44s，leakyrelu/原正则）
 python main.py --config configs/tesla_unknown_soc_tgan.json --device cuda:0
-# P1 改进版（120s 窗口首出 119s 对标 B；linear 输出；lr 3e-4/dropout 0.1/wd 1e-4）
+# P1 改进版（120s 首出 119s 对标 B；linear、新正则）
 python main.py --config configs/tesla_unknown_soc_tgan_w120.json --device cuda:0
+# 选项 1–4（并行分支 exp/w45-opt*，均基于 w45_reg；各分支命令见 command.txt）
 python test.py --run <RUN_DIR> --device cuda:0
 python plot_results.py --test-dir <RUN_DIR>/test
 python tools/summarize_predictions.py --test-dir <RUN_DIR>/test
@@ -114,11 +125,12 @@ python tools/summarize_predictions.py --test-dir <RUN_DIR>/test
 
 ## 10. 已知限制
 
-1. **单种子**：seed 42 单次结果；若微小分差影响选型结论，再补多种子。
+1. **单种子**：seed 42 单次结果；选项验证后对最终配置补 3 seeds（42/7/2026）再下结论。
 2. **局部 Ah 与标签同源**：参考 SOC 与库仑计量相关，局部 Ah 是其从接入点起的积分；收益部分来自对标签口径的复现，不等于超过标定良好的 BMS。
-3. **窗口未冻结**：45 s 是论文值；P1 变体 120 s（首出 119 s，对标 B）见 `configs/tesla_unknown_soc_tgan_w120.json`。
+3. **窗口**：45 s 为改进基线——归因显示 120s 边际仅 +0.08pp 且单独加长有害（过拟合 train/val 差 8 倍），改进在 45s 窗口内进行；P1_w120（0.961、首出 119s）留作「只看 MAE」场景的备选。
 4. **论文缺项已按假设处理**：lr、归一化、注意力 query、BN/捷径参数口径等，见 docs/复现假设.md。
 5. **跨电芯划分**不等于独立车辆/批次验证；公开循环（UDDS/HWFET/LA92/US06）不在本包。
+6. **共同点表待出**：C 的网格（44+20k / 118+20k s）与 A/B（177+20k s）错位、交集为 0，现有对比均为同时间域（elapsed≥178）近似；官方 K 表需 `eval_first_seconds` 网格对齐后重跑 test（见 docs/运行检查记录.md）。
 
 ## 11. 服务器命令
 

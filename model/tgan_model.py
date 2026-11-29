@@ -2,10 +2,10 @@
 
 结构（Yang et al., J. Energy Storage 72 (2023) 108774）：
   输入 [B,L,F]（F=3 为 V/I/T，F=4 为 V/I/T/局部Ah）
-  → TCN：3 个空洞因果残差块（dilations=[1,2,4]、kernel=3、filters=10、因果左填充）
+  → TCN：空洞因果残差块（默认 dilations=[1,2,4]、kernel=3、filters=10、因果左填充）
   → GRU：单向、hidden=64、batch_first
-  → 全局注意力：query=末位隐状态 h_T，S(h_T,h_s)=h_T^T·Wa·h_s，
-    softmax 加权求和得上下文 C，S̃=tanh(Wb·[C;h_T])
+  → 全局注意力：query=末位隐状态 h_T（或末多帧平均，attention_query 可配），
+    S(q,h_s)=q^T·Wa·h_s，softmax 加权求和得上下文 C，S̃=tanh(Wb·[C;q])
   → y = leakyrelu(Wc·S̃ + b)
 论文的 Wa/Wb 无偏置（与 Table A1 的 4096/8192 对齐）。
 """
@@ -74,20 +74,27 @@ class TCN(nn.Module):
 
 
 class GlobalAttention(nn.Module):
-    """全局注意力：query=末位隐状态 h_T，S(h_T,h_s)=h_T^T·Wa·h_s，
-    softmax 加权得 C=Σα_s·h_s，S̃=tanh(Wb·[C;h_T])。Wa/Wb 无偏置（对齐论文参数表）。
+    """全局注意力：query 可取末位隐状态 h_T（last，论文假设）或最后若干帧平均（avg），
+    S(q,h_s)=q^T·Wa·h_s，softmax 加权得 C=Σα_s·h_s，S̃=tanh(Wb·[C;q])。
+    Wa/Wb 无偏置（对齐论文参数表）。
     """
 
-    def __init__(self, hidden_size):
+    def __init__(self, hidden_size, query_mode="last", query_window=8):
         super().__init__()
+        self.query_mode = query_mode
+        self.query_window = query_window
         self.wa = nn.Linear(hidden_size, hidden_size, bias=False)
         self.wb = nn.Linear(2 * hidden_size, hidden_size, bias=False)
         self.tanh = nn.Tanh()
 
     def forward(self, hidden):
         # hidden: [B,L,H]
-        query = hidden[:, -1]  # [B,H]
-        key = torch.matmul(query, self.wa.weight)  # [B,H] = Wa^T·h_T（2D matmul，走 cuBLAS）
+        if self.query_mode == "avg":
+            window = min(self.query_window, hidden.size(1))
+            query = hidden[:, -window:].mean(dim=1)  # [B,H]，末 window 帧平均
+        else:
+            query = hidden[:, -1]  # [B,H]
+        key = torch.matmul(query, self.wa.weight)  # [B,H] = Wa^T·q（2D matmul，走 cuBLAS）
         # 分数用逐元素乘积+求和实现，与 3D bmm（hidden @ key.unsqueeze(-1)）数学等价；
         # 这样反向传播不会触发 triton 的 bmm_outer_product JIT 内核
         # （其 gcc 编译依赖系统 Python.h，缺 python3.10-dev 时训练会报错）。
@@ -108,7 +115,9 @@ class TGAN(nn.Module):
         )
         self.gru = nn.GRU(cfg.tcn_filters, cfg.gru_hidden, cfg.gru_layers, batch_first=True)
         self.dropout = nn.Dropout(cfg.dropout)
-        self.attention = GlobalAttention(cfg.gru_hidden)
+        self.attention = GlobalAttention(
+            cfg.gru_hidden, cfg.attention_query, cfg.attention_query_window
+        )
         self.dense = nn.Linear(cfg.gru_hidden, 1)
         self.output_activation = cfg.output_activation
         self.leakyrelu_slope = cfg.leakyrelu_slope

@@ -63,6 +63,9 @@ class Config:
     # GRU 与全局注意力（论文 §3.3/§3.4；注意力 hidden 与 GRU hidden 相同）。
     gru_hidden: int = 64
     gru_layers: int = 1
+    # 注意力 query（选项4）：last=末帧 h_T（论文假设）；avg=最后 query_window 帧平均。
+    attention_query: str = "last"
+    attention_query_window: int = 8
 
     # 输出与正则。
     output_activation: str = "leakyrelu"  # 论文式(8)；linear 可选
@@ -125,6 +128,10 @@ class Config:
             raise ValueError("tcn_dilations 必须为非空正整数列表")
         if self.gru_hidden <= 0 or self.gru_layers < 1:
             raise ValueError("gru_hidden 必须为正、gru_layers 至少为 1")
+        if self.attention_query not in {"last", "avg"}:
+            raise ValueError("attention_query 必须是 last 或 avg")
+        if self.attention_query_window < 1:
+            raise ValueError("attention_query_window 必须为正")
         if self.output_activation not in {"leakyrelu", "linear"}:
             raise ValueError("output_activation 必须是 leakyrelu 或 linear")
         if not (0 <= self.dropout < 1):

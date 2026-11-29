@@ -47,15 +47,15 @@ python tools/summarize_predictions.py --test-dir <TEST_DIR>
 # 论文口径消融（只用 V/I/T，不用局部 Ah）：
 #   把 feature_set 改为 "vit"，重跑 prepare（输出到新的 processed_dir）。
 
-# 7) 收益归因对比（不依赖 torch，本机/服务器均可跑；P1 拆解已跑完，
-#    报告见 run/train/P1拆解对比/P1拆解归因报告.md）。选项 1–4 与 w45_reg 基线对比：
+# 7) 收益归因对比（不依赖 torch，本机/服务器均可跑；P1 拆解与四分支归因均已跑完，
+#    报告见 run/train/09_分析_P1拆解归因/ 与 run/train/10_分析_四分支归因/）：
 python tools/compare_experiments.py \
-    --run w45_reg=run/train/<w45_reg目录> \
-    --run opt1=run/train/<opt1目录> --run opt2=run/train/<opt2目录> \
-    --run opt3=run/train/<opt3目录> --run opt4=run/train/<opt4目录> \
+    --run w45_reg=run/train/02_当前基线_w45reg_1.041 \
+    --run opt1=run/train/05_选项1_训练预算_1.041 --run opt2=run/train/06_选项2_感受野31_1.282 \
+    --run opt3=run/train/07_选项3_GRU128_1.144 --run opt4=run/train/08_选项4_query平均_1.107 \
     --baseline w45_reg \
     --external B=<E10预测csv>:transformer_soc --external A=<E10预测csv>:collaborative_soc \
-    --out-dir run/train/选项对比
+    --out-dir run/train/10_分析_四分支归因
 
 # 当前改进基线 = w45_reg（configs/tesla_unknown_soc_tgan_w45_regonly.json）
 # 选项并行分支：exp/w45-opt1-budget / exp/w45-opt2-rf31 / exp/w45-opt3-gru128 / exp/w45-opt4-qavg

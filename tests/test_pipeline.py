@@ -84,5 +84,21 @@ class PipelineTests(unittest.TestCase):
             torch.testing.assert_close(model(x), restored(x), rtol=0, atol=0)
 
 
+    def test_feature_augment_shape_and_causal(self):
+        """FeatureAugment 输出 [B,L,F+4] 且窗口末端统计值与真实历史一致。"""
+        from model.tgan_model import FeatureAugment
+
+        torch.manual_seed(0)
+        aug = FeatureAugment(window=20)
+        x = torch.randn(2, 45, 4)
+        y = aug(x)
+        self.assertEqual(tuple(y.shape), (2, 45, 8))
+        # 末端 ΔAh_20（通道5）= Ah[44] - Ah[25]（窗口末端与真实 20 步历史一致）
+        self.assertAlmostEqual(float(y[0, -1, 5]), float(x[0, -1, 3] - x[0, 25, 3]), places=5)
+        # 末端 I_rms_20（通道6）= sqrt(mean(I[25..44]^2))
+        i = x[0, -20:, 1]
+        self.assertAlmostEqual(float(y[0, -1, 6]), float(torch.sqrt((i * i).mean())), places=4)
+
+
 if __name__ == "__main__":
     unittest.main()

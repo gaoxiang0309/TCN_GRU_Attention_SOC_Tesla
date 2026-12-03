@@ -40,18 +40,41 @@ def loader(dataset, batch, shuffle, cfg):
     return DataLoader(dataset, batch_size=batch, shuffle=shuffle, num_workers=cfg.num_workers)
 
 
-def run_epoch(batches, model, device, optimizer=None, max_batches=0, grad_clip=1.0):
+def _sample_weights(dataset, seq_ids, ends, cfg):
+    """v2 加权损失权重：早期（接入后 < 阈值）与冷端（-20/-10℃）样本加权。
+
+    只在训练阶段调用；验证保持统一 MSE 口径。0 权重表示关闭对应加权。
+    """
+    weights = torch.ones(len(seq_ids), dtype=torch.float32)
+    for index, seq_id in enumerate(seq_ids.tolist()):
+        sequence = dataset.sequences[seq_id]
+        end = int(ends[index])
+        weight = 1.0
+        if (
+            cfg.loss_time_weight > 0
+            and sequence.elapsed_s is not None
+            and float(sequence.elapsed_s[end]) < cfg.loss_time_threshold_s
+        ):
+            weight *= cfg.loss_time_weight
+        if cfg.loss_cold_weight > 0 and getattr(sequence, "temperature", "") in ("-20C", "-10C"):
+            weight *= cfg.loss_cold_weight
+        weights[index] = weight
+    return weights
+
+
+def run_epoch(batches, model, device, optimizer=None, max_batches=0, grad_clip=1.0, cfg=None):
     """完成一轮训练或验证，返回按样本数加权的 MSE 和实际样本数。
 
-    :param optimizer: 非空时执行反向传播；为 None 时关闭梯度。
+    :param optimizer: 非空时执行反向传播；为 None 时关闭梯度（验证不加权）。
     :param max_batches: 大于 0 时只处理前若干 batch，主要用于 smoke 检查。
+    :param cfg: v2 加权损失配置；训练时按 时间/冷端 权重重加权 MSE。
     """
     training = optimizer is not None
     model.train(training)
     total_loss = 0.0
     total_samples = 0
     with torch.set_grad_enabled(training):
-        for i, (x, y, _, _) in enumerate(batches):
+        for i, (x, y, seq_ids, ends) in enumerate(batches):
             if max_batches and i >= max_batches:
                 break
             x = x.to(device)
@@ -60,7 +83,12 @@ def run_epoch(batches, model, device, optimizer=None, max_batches=0, grad_clip=1
                 optimizer.zero_grad(set_to_none=True)
             prediction = model(x)
             # 论文表述为 RMSE 反向传播；MSE 与 RMSE 最优解相同，故用 MSE。
-            loss = torch.mean((prediction - y) ** 2)
+            loss = (prediction - y) ** 2
+            if training and cfg is not None:
+                weights = _sample_weights(batches.dataset, seq_ids, ends, cfg)
+                loss = torch.mean(loss * weights.to(device))
+            else:
+                loss = torch.mean(loss)
             if not torch.isfinite(loss):
                 raise FloatingPointError("发现非有限loss")
             if training:
@@ -107,9 +135,11 @@ def train_model(model, train, validation, cfg, run, device):
         )
         for epoch in range(1, cfg.epochs + 1):
             train_loss, ntrain = run_epoch(
-                train_loader, model, device, optimizer, cfg.max_train_batches, cfg.grad_clip
+                train_loader, model, device, optimizer, cfg.max_train_batches, cfg.grad_clip, cfg
             )
-            val_loss, nval = run_epoch(val_loader, model, device, None, cfg.max_eval_batches)
+            val_loss, nval = run_epoch(
+                val_loader, model, device, None, cfg.max_eval_batches, cfg.grad_clip, cfg
+            )
             # CSV 同时记录实际参与计算的点数，smoke 运行可能只处理前几个 batch。
             writer.writerow([epoch, train_loss, val_loss, ntrain, nval])
             stream.flush()

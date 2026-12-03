@@ -73,6 +73,51 @@ class TCN(nn.Module):
         return x.transpose(1, 2)  # [B,F,L] -> [B,L,F]
 
 
+class FeatureAugment(nn.Module):
+    """窗口内因果统计特征增强（v2 三项改进之一）。
+
+    在原始 [B,L,F]（V/I/T/局部Ah，vit_ah）上追加 4 个因果通道（只用过去与当前）：
+      ΔAh_5    = Ah[t] - Ah[t-4]
+      ΔAh_20   = Ah[t] - Ah[t-19]
+      I_rms_20 = sqrt(mean(I[t-19..t]^2))
+      I_pos_20 = mean(I[t-19..t] > 0)   # 回馈/正电流比例
+    窗口内前 k 个点用「从窗口起点起算」的可用前缀（cumsum 实现）；
+    窗口末端（模型输出时刻）的统计值与真实 k 秒历史完全一致。
+    """
+
+    def __init__(self, window=20):
+        super().__init__()
+        self.window = window
+
+    @staticmethod
+    def _prefix_shift(v, k):
+        """因果位移：v[t-k]；前 k 个点取 v[0]（等价于从窗口起点起算的差值）。"""
+        if k <= 0:
+            return v
+        head = v[:, :1].expand(-1, k)
+        return torch.cat([head, v[:, :-k]], dim=1)
+
+    def forward(self, x):
+        i = x[..., 1]
+        ah = x[..., 3]
+        d5 = ah - self._prefix_shift(ah, 5)
+        d20 = ah - self._prefix_shift(ah, self.window)
+        # 前缀滚动均值：cumsum 差分 + 有效计数（前 k 个点按实际点数平均）。
+        c_i2 = torch.cumsum(i * i, dim=1)
+        c_pos = torch.cumsum((i > 0).float(), dim=1)
+        length = x.size(1)
+        k = min(self.window, length)
+        denom = torch.arange(1, length + 1, dtype=x.dtype, device=x.device).clamp(max=k).unsqueeze(0)
+        c_i2_prev = torch.cat([torch.zeros_like(c_i2[:, :k]), c_i2[:, :-k]], dim=1)
+        c_pos_prev = torch.cat([torch.zeros_like(c_pos[:, :k]), c_pos[:, :-k]], dim=1)
+        i_rms = torch.sqrt((c_i2 - c_i2_prev) / denom)
+        i_pos = (c_pos - c_pos_prev) / denom
+        return torch.cat(
+            [x, d5.unsqueeze(-1), d20.unsqueeze(-1), i_rms.unsqueeze(-1), i_pos.unsqueeze(-1)],
+            dim=-1,
+        )
+
+
 class GlobalAttention(nn.Module):
     """全局注意力：query=末位隐状态 h_T，S(h_T,h_s)=h_T^T·Wa·h_s，
     softmax 加权得 C=Σα_s·h_s，S̃=tanh(Wb·[C;h_T])。Wa/Wb 无偏置（对齐论文参数表）。
@@ -102,9 +147,11 @@ class TGAN(nn.Module):
 
     def __init__(self, cfg):
         super().__init__()
-        self.input_features = cfg.input_features
+        self.raw_input_features = cfg.input_features
+        self.input_features = cfg.input_features + (4 if cfg.use_extra_features else 0)
+        self.augment = FeatureAugment(cfg.extra_feature_window) if cfg.use_extra_features else None
         self.tcn = TCN(
-            cfg.input_features, cfg.tcn_filters, cfg.tcn_kernel, cfg.tcn_dilations, cfg.dropout
+            self.input_features, cfg.tcn_filters, cfg.tcn_kernel, cfg.tcn_dilations, cfg.dropout
         )
         self.gru = nn.GRU(cfg.tcn_filters, cfg.gru_hidden, cfg.gru_layers, batch_first=True)
         self.dropout = nn.Dropout(cfg.dropout)
@@ -117,8 +164,10 @@ class TGAN(nn.Module):
                 nn.init.xavier_uniform_(p)
 
     def forward(self, x):
-        if x.ndim != 3 or x.shape[-1] != self.input_features:
-            raise ValueError(f"输入必须为[B,L,{self.input_features}]")
+        if x.ndim != 3 or x.shape[-1] != self.raw_input_features:
+            raise ValueError(f"输入必须为[B,L,{self.raw_input_features}]")
+        if self.augment is not None:
+            x = self.augment(x)
         tcn_out = self.dropout(self.tcn(x))  # 论文：每个模块后 dropout 0.05
         hidden, _ = self.gru(tcn_out)  # [B,L,H]
         hidden = self.dropout(hidden)

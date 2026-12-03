@@ -63,6 +63,12 @@ class Config:
     # GRU 与全局注意力（论文 §3.3/§3.4；注意力 hidden 与 GRU hidden 相同）。
     gru_hidden: int = 64
     gru_layers: int = 1
+    # v2 三项改进：窗口内特征增强 + 加权损失（0 权重表示关闭对应加权）。
+    use_extra_features: bool = False  # 追加 ΔAh_5/ΔAh_20/I_rms_20/回馈比例_20 四个因果统计通道
+    extra_feature_window: int = 20
+    loss_time_weight: float = 0.0  # 接入后 < loss_time_threshold_s 的样本损失权重（0=关闭，v2 配置开启）
+    loss_time_threshold_s: float = 300.0
+    loss_cold_weight: float = 0.0  # -20/-10℃ 样本损失权重（0=关闭，v2 配置开启）
 
     # 输出与正则。
     output_activation: str = "leakyrelu"  # 论文式(8)；linear 可选
@@ -125,6 +131,14 @@ class Config:
             raise ValueError("tcn_dilations 必须为非空正整数列表")
         if self.gru_hidden <= 0 or self.gru_layers < 1:
             raise ValueError("gru_hidden 必须为正、gru_layers 至少为 1")
+        if self.use_extra_features and not self.use_ah_feature:
+            raise ValueError("use_extra_features 需要 feature_set=vit_ah（依赖 Ah 通道）")
+        if self.extra_feature_window < 1:
+            raise ValueError("extra_feature_window 必须为正")
+        if self.loss_time_weight < 0 or self.loss_cold_weight < 0:
+            raise ValueError("损失权重不能为负（0 表示关闭）")
+        if self.loss_time_threshold_s <= 0:
+            raise ValueError("loss_time_threshold_s 必须为正")
         if self.output_activation not in {"leakyrelu", "linear"}:
             raise ValueError("output_activation 必须是 leakyrelu 或 linear")
         if not (0 <= self.dropout < 1):
